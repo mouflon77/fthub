@@ -35,5 +35,10 @@
     "eslint-config-next": "^16.3.1",
     "puppeteer": "^25.8.0",
     "typescript": "^6.0.3"
+  },
+  "overrides": {
+    "jwks-rsa": {
+      "jose": "4.15.9"
+    }
   }
 }

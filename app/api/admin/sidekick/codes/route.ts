@@ -1,10 +1,5 @@
 import { readSessionEmail } from '@/lib/admin/auth';
-import {
-  createInviteCodes,
-  listInviteCodes,
-  revokeInviteCode,
-  validateDurationDays,
-} from '@/lib/sidekick/codes';
+import { validateDurationDays } from '@/lib/sidekick/code-format';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -14,6 +9,7 @@ export async function GET() {
     const email = await readSessionEmail();
     if (!email) return Response.json({ error: 'Unauthorized' }, { status: 401 });
 
+    const { listInviteCodes } = await import('@/lib/sidekick/codes');
     const codes = await listInviteCodes();
     return Response.json({ codes });
   } catch (error) {
@@ -48,6 +44,7 @@ export async function POST(request: Request) {
       return Response.json({ error: 'maxRedemptions must be an integer between 1 and 1000' }, { status: 400 });
     }
 
+    const { createInviteCodes } = await import('@/lib/sidekick/codes');
     const codes = await createInviteCodes({
       count,
       durationDays,
@@ -86,6 +83,7 @@ export async function PATCH(request: Request) {
       return Response.json({ error: 'Unsupported action' }, { status: 400 });
     }
 
+    const { revokeInviteCode } = await import('@/lib/sidekick/codes');
     const code = await revokeInviteCode(body.id.trim());
     return Response.json({ code });
   } catch (error) {

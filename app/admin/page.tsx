@@ -2,7 +2,7 @@
 
 import { useEffect, useState, type FormEvent } from 'react';
 import type { Project } from '@/lib/admin/store';
-import type { SidekickInviteCode } from '@/lib/sidekick/codes';
+import type { SidekickInviteCode } from '@/lib/sidekick/code-format';
 
 type Step = 'email' | 'code' | 'ready';
 

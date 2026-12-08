@@ -1,6 +1,4 @@
-import { cert, getApps, initializeApp, type App } from 'firebase-admin/app';
-import { getAuth } from 'firebase-admin/auth';
-import { getFirestore } from 'firebase-admin/firestore';
+import type { App } from 'firebase-admin/app';
 
 const APP_NAME = 'fth-sidekick-admin';
 const PROJECT_ID =
@@ -25,7 +23,8 @@ function parseServiceAccount() {
   }
 }
 
-export function getFirebaseAdminApp(): App {
+export async function getFirebaseAdminApp(): Promise<App> {
+  const { cert, getApps, initializeApp } = await import('firebase-admin/app');
   const existing = getApps().find((app) => app.name === APP_NAME);
   if (existing) return existing;
 
@@ -47,12 +46,14 @@ export function getFirebaseAdminApp(): App {
   );
 }
 
-export function getAdminAuth() {
-  return getAuth(getFirebaseAdminApp());
+export async function getAdminAuth() {
+  const { getAuth } = await import('firebase-admin/auth');
+  return getAuth(await getFirebaseAdminApp());
 }
 
-export function getAdminDb() {
-  return getFirestore(getFirebaseAdminApp());
+export async function getAdminDb() {
+  const { getFirestore } = await import('firebase-admin/firestore');
+  return getFirestore(await getFirebaseAdminApp());
 }
 
 export async function verifyFirebaseIdToken(authorizationHeader: string | null) {
@@ -61,5 +62,6 @@ export async function verifyFirebaseIdToken(authorizationHeader: string | null) 
   }
   const token = authorizationHeader.slice('Bearer '.length).trim();
   if (!token) throw new Error('Missing Bearer token');
-  return getAdminAuth().verifyIdToken(token);
+  const auth = await getAdminAuth();
+  return auth.verifyIdToken(token);
 }
