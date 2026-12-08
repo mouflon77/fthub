@@ -5,8 +5,58 @@ import type { Project } from '@/lib/admin/store';
 import type { SidekickInviteCode } from '@/lib/sidekick/code-format';
 
 type Step = 'email' | 'code' | 'ready';
+type CodesTab = 'active' | 'used' | 'expired';
 
 type MintedCode = SidekickInviteCode & { plaintext?: string };
+
+const PLAINTEXT_STORAGE_KEY = 'fth.sidekick.invite.plaintext';
+const COPIED_STORAGE_KEY = 'fth.sidekick.invite.copied';
+
+function readPlaintextMap(): Record<string, string> {
+  if (typeof window === 'undefined') return {};
+  try {
+    const raw = sessionStorage.getItem(PLAINTEXT_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as Record<string, string>;
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+function writePlaintextMap(map: Record<string, string>) {
+  try {
+    sessionStorage.setItem(PLAINTEXT_STORAGE_KEY, JSON.stringify(map));
+  } catch {
+    /* ignore quota / private mode */
+  }
+}
+
+function readCopiedIds(): string[] {
+  if (typeof window === 'undefined') return [];
+  try {
+    const raw = sessionStorage.getItem(COPIED_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as string[];
+    return Array.isArray(parsed) ? parsed.filter((id) => typeof id === 'string') : [];
+  } catch {
+    return [];
+  }
+}
+
+function writeCopiedIds(ids: string[]) {
+  try {
+    sessionStorage.setItem(COPIED_STORAGE_KEY, JSON.stringify(ids));
+  } catch {
+    /* ignore */
+  }
+}
+
+function inviteTab(invite: SidekickInviteCode): CodesTab {
+  if (invite.status === 'revoked' || invite.revoked) return 'expired';
+  if (invite.status === 'exhausted' || invite.redeemedCount > 0) return 'used';
+  return 'active';
+}
 
 async function readImageFile(file: File) {
   const source = await createImageBitmap(file);
@@ -52,7 +102,10 @@ export default function AdminPage() {
   const [message, setMessage] = useState('');
   const [pending, setPending] = useState(false);
   const [inviteCodes, setInviteCodes] = useState<MintedCode[]>([]);
-  const [freshPlaintexts, setFreshPlaintexts] = useState<string[]>([]);
+  const [plaintextById, setPlaintextById] = useState<Record<string, string>>({});
+  const [copiedIds, setCopiedIds] = useState<string[]>([]);
+  const [codesOpen, setCodesOpen] = useState(true);
+  const [codesTab, setCodesTab] = useState<CodesTab>('active');
   const [codeCount, setCodeCount] = useState(1);
   const [codeDuration, setCodeDuration] = useState(14);
   const [useCustomDuration, setUseCustomDuration] = useState(false);
@@ -64,8 +117,19 @@ export default function AdminPage() {
     const response = await fetch('/api/admin/sidekick/codes');
     if (!response.ok) return;
     const body = (await response.json()) as { codes: SidekickInviteCode[] };
-    setInviteCodes(body.codes);
+    const known = readPlaintextMap();
+    setInviteCodes(
+      body.codes.map((code) => ({
+        ...code,
+        plaintext: known[code.id] || undefined,
+      })),
+    );
   }
+
+  useEffect(() => {
+    setPlaintextById(readPlaintextMap());
+    setCopiedIds(readCopiedIds());
+  }, []);
 
   useEffect(() => {
     let ignore = false;
@@ -212,8 +276,34 @@ export default function AdminPage() {
     setCode('');
     setProjects([]);
     setInviteCodes([]);
-    setFreshPlaintexts([]);
+    setPlaintextById({});
+    setCopiedIds([]);
     resetForm();
+  }
+
+  function rememberPlaintexts(entries: Array<{ id: string; plaintext: string }>) {
+    if (!entries.length) return;
+    setPlaintextById((current) => {
+      const next = { ...current };
+      for (const entry of entries) next[entry.id] = entry.plaintext;
+      writePlaintextMap(next);
+      return next;
+    });
+  }
+
+  async function copyInviteCode(id: string, plaintext: string) {
+    try {
+      await navigator.clipboard.writeText(plaintext);
+      setCopiedIds((current) => {
+        if (current.includes(id)) return current;
+        const next = [...current, id];
+        writeCopiedIds(next);
+        return next;
+      });
+      setMessage('Copied full access code to clipboard.');
+    } catch {
+      setMessage(plaintext);
+    }
   }
 
   function resolvedDurationDays() {
@@ -229,7 +319,6 @@ export default function AdminPage() {
     event.preventDefault();
     setPending(true);
     setMessage('');
-    setFreshPlaintexts([]);
     try {
       const response = await fetch('/api/admin/sidekick/codes', {
         method: 'POST',
@@ -254,13 +343,17 @@ export default function AdminPage() {
         );
         return;
       }
-      setFreshPlaintexts(
-        data.codes
-          .map((item) => item.plaintext || item.code || '')
-          .filter(Boolean),
-      );
+      const minted = data.codes
+        .map((item) => ({
+          id: item.id,
+          plaintext: String(item.plaintext || item.code || '').trim(),
+        }))
+        .filter((item) => item.id && item.plaintext);
+      rememberPlaintexts(minted);
+      setCodesOpen(true);
+      setCodesTab('active');
       setMessage(
-        `Created ${data.codes.length} code(s) · ${resolvedDurationDays()} day access. Copy now — plaintext is only shown once.`,
+        `Created ${data.codes.length} code(s) · ${resolvedDurationDays()} day access. Copy now — full codes stay available in this browser session only.`,
       );
       await loadInviteCodes();
     } catch (error) {
@@ -278,15 +371,6 @@ export default function AdminPage() {
     });
     if (!response.ok) return;
     await loadInviteCodes();
-  }
-
-  async function copyText(value: string) {
-    try {
-      await navigator.clipboard.writeText(value);
-      setMessage('Copied to clipboard.');
-    } catch {
-      setMessage(value);
-    }
   }
 
   return (
@@ -527,67 +611,182 @@ export default function AdminPage() {
                 </button>
               </form>
 
-              {freshPlaintexts.length ? (
-                <div className="admin-code-fresh">
-                  <p>
-                    <strong>Copy these now</strong> — plaintext is only shown once:
-                  </p>
-                  <ul>
-                    {freshPlaintexts.map((item) => (
-                      <li key={item}>
-                        <code>{item}</code>
-                        <button className="admin-text" type="button" onClick={() => copyText(item)}>
-                          Copy
-                        </button>
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-              ) : null}
+              {(() => {
+                const enriched = inviteCodes.map((invite) => ({
+                  ...invite,
+                  plaintext: plaintextById[invite.id] || invite.plaintext || '',
+                  copied: copiedIds.includes(invite.id),
+                }));
+                const counts = {
+                  active: enriched.filter((item) => inviteTab(item) === 'active').length,
+                  used: enriched.filter((item) => inviteTab(item) === 'used').length,
+                  expired: enriched.filter((item) => inviteTab(item) === 'expired').length,
+                };
+                const visible = enriched.filter((item) => inviteTab(item) === codesTab);
+                const uncopiedActive = enriched.filter(
+                  (item) => inviteTab(item) === 'active' && item.plaintext && !item.copied,
+                );
 
-              <ul className="admin-list">
-                {inviteCodes.map((invite) => {
-                  const redemption = invite.redemptions?.[0];
-                  return (
-                    <li key={invite.id} className="admin-project">
-                      <div className="admin-project-copy">
-                        <strong>{invite.codePreview}</strong>
-                        <span>
-                          {invite.status} · {invite.durationDays}d · {invite.redeemedCount}/{invite.maxRedemptions} used
-                          {invite.revoked ? ' · revoked' : ''}
-                        </span>
-                        {invite.label ? <span className="admin-host">{invite.label}</span> : null}
-                        <p>Created {invite.createdAt ? new Date(invite.createdAt).toLocaleString() : '—'}</p>
-                        {redemption ? (
-                          <p>
-                            Redeemed by {redemption.email || redemption.uid}
-                            {redemption.uid ? ` · uid ${redemption.uid}` : ''}
-                            {redemption.entitlementExpiresAt
-                              ? ` · entitlement until ${new Date(redemption.entitlementExpiresAt).toLocaleString()}`
-                              : ''}
+                return (
+                  <section className="admin-codes-panel">
+                    <button
+                      className="admin-codes-toggle"
+                      type="button"
+                      aria-expanded={codesOpen}
+                      onClick={() => setCodesOpen((open) => !open)}
+                    >
+                      <span>
+                        Issued codes
+                        <em>
+                          {counts.active} active · {counts.used} used · {counts.expired} expired
+                        </em>
+                      </span>
+                      <span aria-hidden="true">{codesOpen ? '▾' : '▸'}</span>
+                    </button>
+
+                    {codesOpen ? (
+                      <div className="admin-codes-body">
+                        {uncopiedActive.length ? (
+                          <div className="admin-code-fresh">
+                            <p>
+                              <strong>Ready to copy</strong> — full codes for this browser session:
+                            </p>
+                            <ul>
+                              {uncopiedActive.map((item) => (
+                                <li key={item.id}>
+                                  <code>{item.plaintext}</code>
+                                  <button
+                                    className="admin-text"
+                                    type="button"
+                                    onClick={() => void copyInviteCode(item.id, item.plaintext)}
+                                  >
+                                    Copy
+                                  </button>
+                                </li>
+                              ))}
+                            </ul>
+                          </div>
+                        ) : null}
+
+                        <div className="admin-code-tabs" role="tablist" aria-label="Invite code status">
+                          {(
+                            [
+                              ['active', 'Active', counts.active],
+                              ['used', 'Used', counts.used],
+                              ['expired', 'Expired', counts.expired],
+                            ] as const
+                          ).map(([id, label, count]) => (
+                            <button
+                              key={id}
+                              className={`admin-code-tab${codesTab === id ? ' is-active' : ''}`}
+                              type="button"
+                              role="tab"
+                              aria-selected={codesTab === id}
+                              onClick={() => setCodesTab(id)}
+                            >
+                              {label}
+                              <span>{count}</span>
+                            </button>
+                          ))}
+                        </div>
+
+                        {codesTab === 'active' ? (
+                          <p className="admin-help admin-codes-hint">
+                            Active codes show Copied / Not copied for this session. Copy always pastes the full
+                            SK-… code when we still have it.
                           </p>
+                        ) : null}
+
+                        {visible.length ? (
+                          <ul className="admin-code-table">
+                            {visible.map((invite) => {
+                              const redemption = invite.redemptions?.[0];
+                              const plaintext = invite.plaintext;
+                              const displayCode = plaintext || invite.codePreview;
+                              const created = invite.createdAt
+                                ? new Date(invite.createdAt).toLocaleDateString()
+                                : '—';
+                              const detailParts = [
+                                `${invite.durationDays}d`,
+                                `${invite.redeemedCount}/${invite.maxRedemptions}`,
+                                invite.label || null,
+                                created,
+                                redemption
+                                  ? redemption.email || redemption.uid || 'redeemed'
+                                  : codesTab === 'active'
+                                    ? 'unused'
+                                    : null,
+                                redemption?.entitlementExpiresAt
+                                  ? `until ${new Date(redemption.entitlementExpiresAt).toLocaleDateString()}`
+                                  : null,
+                              ].filter(Boolean);
+                              const title = [
+                                displayCode,
+                                invite.status,
+                                invite.label,
+                                invite.createdAt
+                                  ? `Created ${new Date(invite.createdAt).toLocaleString()}`
+                                  : null,
+                                redemption
+                                  ? `Redeemed by ${redemption.email || redemption.uid}${
+                                      redemption.entitlementExpiresAt
+                                        ? ` · until ${new Date(redemption.entitlementExpiresAt).toLocaleString()}`
+                                        : ''
+                                    }`
+                                  : 'Not redeemed yet',
+                              ]
+                                .filter(Boolean)
+                                .join('\n');
+
+                              return (
+                                <li key={invite.id} className="admin-code-line" title={title}>
+                                  <code className="admin-code-line-code">{displayCode}</code>
+                                  {codesTab === 'active' ? (
+                                    <span
+                                      className={`admin-code-chip${invite.copied ? ' is-copied' : plaintext ? '' : ' is-hidden'}`}
+                                    >
+                                      {invite.copied
+                                        ? 'Copied'
+                                        : plaintext
+                                          ? 'Not copied'
+                                          : 'Hidden'}
+                                    </span>
+                                  ) : (
+                                    <span className="admin-code-chip is-hidden">{invite.status}</span>
+                                  )}
+                                  <span className="admin-code-line-meta">{detailParts.join(' · ')}</span>
+                                  <div className="admin-code-line-actions">
+                                    {plaintext ? (
+                                      <button
+                                        className="admin-text"
+                                        type="button"
+                                        onClick={() => void copyInviteCode(invite.id, plaintext)}
+                                      >
+                                        {invite.copied ? 'Copy again' : 'Copy'}
+                                      </button>
+                                    ) : null}
+                                    {!invite.revoked && codesTab !== 'expired' ? (
+                                      <button
+                                        className="admin-text admin-remove"
+                                        type="button"
+                                        onClick={() => revokeCode(invite.id)}
+                                      >
+                                        Revoke
+                                      </button>
+                                    ) : null}
+                                  </div>
+                                </li>
+                              );
+                            })}
+                          </ul>
                         ) : (
-                          <p>Not redeemed yet</p>
+                          <p className="admin-help">No codes in this tab yet.</p>
                         )}
                       </div>
-                      <div className="admin-project-actions">
-                        <button
-                          className="admin-text"
-                          type="button"
-                          onClick={() => copyText(invite.codePreview)}
-                        >
-                          Copy
-                        </button>
-                        {!invite.revoked ? (
-                          <button className="admin-text admin-remove" type="button" onClick={() => revokeCode(invite.id)}>
-                            Revoke
-                          </button>
-                        ) : null}
-                      </div>
-                    </li>
-                  );
-                })}
-              </ul>
+                    ) : null}
+                  </section>
+                );
+              })()}
             </>
           ) : null}
 
