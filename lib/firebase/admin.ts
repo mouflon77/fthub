@@ -12,7 +12,10 @@ function parseServiceAccount() {
   const inline = process.env.FIREBASE_SERVICE_ACCOUNT_JSON?.trim();
   if (!inline) return null;
   try {
-    return JSON.parse(inline) as {
+    let parsed: unknown = JSON.parse(inline);
+    // Vercel sometimes stores the value as a JSON-encoded string.
+    if (typeof parsed === 'string') parsed = JSON.parse(parsed);
+    return parsed as {
       project_id?: string;
       client_email?: string;
       private_key?: string;

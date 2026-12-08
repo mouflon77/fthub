@@ -1,6 +1,9 @@
 import { verifyFirebaseIdToken } from '@/lib/firebase/admin';
 import { getEntitlementForUser } from '@/lib/sidekick/codes';
 
+export const runtime = 'nodejs';
+export const dynamic = 'force-dynamic';
+
 export async function GET(request: Request) {
   try {
     const decoded = await verifyFirebaseIdToken(request.headers.get('authorization'));

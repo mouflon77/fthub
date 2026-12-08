@@ -1,6 +1,9 @@
 import { readSessionEmail } from '@/lib/admin/auth';
 import { revokeInviteCode } from '@/lib/sidekick/codes';
 
+export const runtime = 'nodejs';
+export const dynamic = 'force-dynamic';
+
 type RouteContext = {
   params: Promise<{ id: string }>;
 };

@@ -230,32 +230,44 @@ export default function AdminPage() {
     setPending(true);
     setMessage('');
     setFreshPlaintexts([]);
-    const response = await fetch('/api/admin/sidekick/codes', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        count: codeCount,
-        durationDays: resolvedDurationDays(),
-        label: codeLabel,
-        maxRedemptions: codeMaxRedemptions,
-      }),
-    });
-    const data = (await response.json()) as {
-      error?: string;
-      codes?: Array<SidekickInviteCode & { plaintext?: string; code?: string }>;
-    };
-    setPending(false);
-    if (!response.ok || !data.codes?.length) {
-      setMessage(data.error ?? 'Could not create invite codes.');
-      return;
+    try {
+      const response = await fetch('/api/admin/sidekick/codes', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          count: codeCount,
+          durationDays: resolvedDurationDays(),
+          label: codeLabel,
+          maxRedemptions: codeMaxRedemptions,
+        }),
+      });
+      const data = (await response.json().catch(() => null)) as {
+        error?: string;
+        codes?: Array<SidekickInviteCode & { plaintext?: string; code?: string }>;
+      } | null;
+      if (!response.ok || !data?.codes?.length) {
+        setMessage(
+          data?.error ??
+            (response.status === 503
+              ? 'Firebase Admin is not configured. Add FIREBASE_SERVICE_ACCOUNT_JSON on Vercel and redeploy.'
+              : 'Could not create invite codes.'),
+        );
+        return;
+      }
+      setFreshPlaintexts(
+        data.codes
+          .map((item) => item.plaintext || item.code || '')
+          .filter(Boolean),
+      );
+      setMessage(
+        `Created ${data.codes.length} code(s) · ${resolvedDurationDays()} day access. Copy now — plaintext is only shown once.`,
+      );
+      await loadInviteCodes();
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : 'Could not create invite codes.');
+    } finally {
+      setPending(false);
     }
-    setFreshPlaintexts(
-      data.codes
-        .map((item) => item.plaintext || item.code || '')
-        .filter(Boolean),
-    );
-    setMessage(`Created ${data.codes.length} code(s) · ${resolvedDurationDays()} day access. Copy now — plaintext is only shown once.`);
-    await loadInviteCodes();
   }
 
   async function revokeCode(id: string) {

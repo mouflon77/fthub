@@ -6,11 +6,14 @@ import {
   validateDurationDays,
 } from '@/lib/sidekick/codes';
 
-export async function GET() {
-  const email = await readSessionEmail();
-  if (!email) return Response.json({ error: 'Unauthorized' }, { status: 401 });
+export const runtime = 'nodejs';
+export const dynamic = 'force-dynamic';
 
+export async function GET() {
   try {
+    const email = await readSessionEmail();
+    if (!email) return Response.json({ error: 'Unauthorized' }, { status: 401 });
+
     const codes = await listInviteCodes();
     return Response.json({ codes });
   } catch (error) {
@@ -22,17 +25,17 @@ export async function GET() {
 }
 
 export async function POST(request: Request) {
-  const email = await readSessionEmail();
-  if (!email) return Response.json({ error: 'Unauthorized' }, { status: 401 });
-
-  const body = (await request.json().catch(() => null)) as {
-    durationDays?: unknown;
-    count?: unknown;
-    label?: unknown;
-    maxRedemptions?: unknown;
-  } | null;
-
   try {
+    const email = await readSessionEmail();
+    if (!email) return Response.json({ error: 'Unauthorized' }, { status: 401 });
+
+    const body = (await request.json().catch(() => null)) as {
+      durationDays?: unknown;
+      count?: unknown;
+      label?: unknown;
+      maxRedemptions?: unknown;
+    } | null;
+
     const durationDays = validateDurationDays(body?.durationDays);
     const count = Number(body?.count ?? 1);
     const maxRedemptions = Number(body?.maxRedemptions ?? 1);
@@ -56,33 +59,43 @@ export async function POST(request: Request) {
     return Response.json({ codes });
   } catch (error) {
     const message = error instanceof Error ? error.message : 'Could not create invite codes';
-    const status = message.includes('durationDays') ? 400 : 500;
+    const status =
+      message.includes('durationDays') || message.includes('must be')
+        ? 400
+        : message.includes('FIREBASE_SERVICE_ACCOUNT_JSON') || message.includes('not configured')
+          ? 503
+          : 500;
     return Response.json({ error: message }, { status });
   }
 }
 
 export async function PATCH(request: Request) {
-  const email = await readSessionEmail();
-  if (!email) return Response.json({ error: 'Unauthorized' }, { status: 401 });
-
-  const body = (await request.json().catch(() => null)) as {
-    id?: string;
-    action?: string;
-  } | null;
-
-  if (!body?.id?.trim()) {
-    return Response.json({ error: 'Missing code id' }, { status: 400 });
-  }
-  if (body.action !== 'revoke') {
-    return Response.json({ error: 'Unsupported action' }, { status: 400 });
-  }
-
   try {
+    const email = await readSessionEmail();
+    if (!email) return Response.json({ error: 'Unauthorized' }, { status: 401 });
+
+    const body = (await request.json().catch(() => null)) as {
+      id?: string;
+      action?: string;
+    } | null;
+
+    if (!body?.id?.trim()) {
+      return Response.json({ error: 'Missing code id' }, { status: 400 });
+    }
+    if (body.action !== 'revoke') {
+      return Response.json({ error: 'Unsupported action' }, { status: 400 });
+    }
+
     const code = await revokeInviteCode(body.id.trim());
     return Response.json({ code });
   } catch (error) {
     const message = error instanceof Error ? error.message : 'Could not revoke invite code';
-    const status = message.includes('not found') ? 404 : 500;
+    const status =
+      message.includes('not found')
+        ? 404
+        : message.includes('FIREBASE_SERVICE_ACCOUNT_JSON') || message.includes('not configured')
+          ? 503
+          : 500;
     return Response.json({ error: message }, { status });
   }
 }
