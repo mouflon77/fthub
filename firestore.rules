@@ -31,6 +31,7 @@ service cloud.firestore {
         'email',
         'firstName',
         'lastName',
+        'bio',
         'over18',
         'over18ConfirmedAt',
         'gdpr_consent_contact',
@@ -60,9 +61,36 @@ service cloud.firestore {
         && (!('over18ConfirmedAt' in data) || isIsoOrTimestamp(data.over18ConfirmedAt))
         && (!('gdpr_consent_contact' in data) || (data.gdpr_consent_contact is string && data.gdpr_consent_contact.size() <= 120))
         && (!('sidekickMarketingConsent' in data) || data.sidekickMarketingConsent is bool)
+        && (!('bio' in data) || (data.bio is string && data.bio.size() <= 500))
         && (!('sidekickLastLoginAt' in data) || isIsoOrTimestamp(data.sidekickLastLoginAt))
         && (!('profileUpdatedAt' in data) || isIsoOrTimestamp(data.profileUpdatedAt))
         && (!('createdAt' in data) || isIsoOrTimestamp(data.createdAt));
+    }
+
+    // ---- Sidekick cloud backups (corpus / people / rules / settings) ----
+    // Doc id MUST be the Firebase Auth uid so ownership rules stay simple.
+
+    match /sidekick_backups/{userId} {
+      allow get, delete: if isOwner(userId);
+      allow list: if false;
+
+      allow create, update: if isOwner(userId)
+        && verifiedEmail()
+        && (
+          !('firebaseUid' in request.resource.data)
+          || request.resource.data.firebaseUid == request.auth.uid
+        )
+        && (
+          !('email' in request.resource.data)
+          || request.resource.data.email == request.auth.token.email
+        )
+        && (
+          !('stateBackupJson' in request.resource.data)
+          || (
+            request.resource.data.stateBackupJson is string
+            && request.resource.data.stateBackupJson.size() <= 1048576
+          )
+        );
     }
 
     // ---- OCB / CareerHub users (Sidekick OAuth bridge on frontiertechhub.com) ----
@@ -196,6 +224,15 @@ service cloud.firestore {
     }
 
     match /tcg_stripeSessions/{sessionId} {
+      allow read, write: if false;
+    }
+
+    // Sidekick beta invite codes + entitlements: Admin SDK / API routes only.
+    match /sidekick_invite_codes/{codeId} {
+      allow read, write: if false;
+    }
+
+    match /sidekick_entitlements/{userId} {
       allow read, write: if false;
     }
 

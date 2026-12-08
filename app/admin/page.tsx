@@ -2,8 +2,11 @@
 
 import { useEffect, useState, type FormEvent } from 'react';
 import type { Project } from '@/lib/admin/store';
+import type { SidekickInviteCode } from '@/lib/sidekick/codes';
 
 type Step = 'email' | 'code' | 'ready';
+
+type MintedCode = SidekickInviteCode & { plaintext?: string };
 
 async function readImageFile(file: File) {
   const source = await createImageBitmap(file);
@@ -48,6 +51,21 @@ export default function AdminPage() {
   const [status, setStatus] = useState<'building' | 'live'>('building');
   const [message, setMessage] = useState('');
   const [pending, setPending] = useState(false);
+  const [inviteCodes, setInviteCodes] = useState<MintedCode[]>([]);
+  const [freshPlaintexts, setFreshPlaintexts] = useState<string[]>([]);
+  const [codeCount, setCodeCount] = useState(1);
+  const [codeDuration, setCodeDuration] = useState(14);
+  const [useCustomDuration, setUseCustomDuration] = useState(false);
+  const [codeDurationCustom, setCodeDurationCustom] = useState('14');
+  const [codeLabel, setCodeLabel] = useState('');
+  const [codeMaxRedemptions, setCodeMaxRedemptions] = useState(1);
+
+  async function loadInviteCodes() {
+    const response = await fetch('/api/admin/sidekick/codes');
+    if (!response.ok) return;
+    const body = (await response.json()) as { codes: SidekickInviteCode[] };
+    setInviteCodes(body.codes);
+  }
 
   useEffect(() => {
     let ignore = false;
@@ -59,9 +77,11 @@ export default function AdminPage() {
       setEmail(data.email);
       setStep('ready');
       const list = await fetch('/api/admin/projects');
-      if (!list.ok || ignore) return;
-      const body = (await list.json()) as { projects: Project[] };
-      setProjects(body.projects);
+      if (list.ok && !ignore) {
+        const body = (await list.json()) as { projects: Project[] };
+        setProjects(body.projects);
+      }
+      if (!ignore) await loadInviteCodes();
     })();
     return () => {
       ignore = true;
@@ -135,6 +155,7 @@ export default function AdminPage() {
       const body = (await list.json()) as { projects: Project[] };
       setProjects(body.projects);
     }
+    await loadInviteCodes();
   }
 
   async function onImage(file: File | undefined) {
@@ -190,7 +211,70 @@ export default function AdminPage() {
     setStep('email');
     setCode('');
     setProjects([]);
+    setInviteCodes([]);
+    setFreshPlaintexts([]);
     resetForm();
+  }
+
+  function resolvedDurationDays() {
+    if (useCustomDuration) {
+      const n = Math.floor(Number(codeDurationCustom));
+      if (Number.isFinite(n)) return Math.max(1, Math.min(365, n));
+      return 14;
+    }
+    return codeDuration;
+  }
+
+  async function mintInviteCodes(event: FormEvent) {
+    event.preventDefault();
+    setPending(true);
+    setMessage('');
+    setFreshPlaintexts([]);
+    const response = await fetch('/api/admin/sidekick/codes', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        count: codeCount,
+        durationDays: resolvedDurationDays(),
+        label: codeLabel,
+        maxRedemptions: codeMaxRedemptions,
+      }),
+    });
+    const data = (await response.json()) as {
+      error?: string;
+      codes?: Array<SidekickInviteCode & { plaintext?: string; code?: string }>;
+    };
+    setPending(false);
+    if (!response.ok || !data.codes?.length) {
+      setMessage(data.error ?? 'Could not create invite codes.');
+      return;
+    }
+    setFreshPlaintexts(
+      data.codes
+        .map((item) => item.plaintext || item.code || '')
+        .filter(Boolean),
+    );
+    setMessage(`Created ${data.codes.length} code(s) · ${resolvedDurationDays()} day access. Copy now — plaintext is only shown once.`);
+    await loadInviteCodes();
+  }
+
+  async function revokeCode(id: string) {
+    const response = await fetch('/api/admin/sidekick/codes', {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id, action: 'revoke' }),
+    });
+    if (!response.ok) return;
+    await loadInviteCodes();
+  }
+
+  async function copyText(value: string) {
+    try {
+      await navigator.clipboard.writeText(value);
+      setMessage('Copied to clipboard.');
+    } catch {
+      setMessage(value);
+    }
   }
 
   return (
@@ -351,6 +435,146 @@ export default function AdminPage() {
                     </div>
                   </li>
                 ))}
+              </ul>
+
+              <hr className="admin-divider" />
+              <h2 className="admin-subhead">Sidekick beta codes</h2>
+              <p className="admin-help">
+                Mint access codes for zip testers. Duration starts when they redeem after Google sign-in.
+              </p>
+
+              <form className="admin-form" onSubmit={mintInviteCodes}>
+                <label className="field">
+                  How many
+                  <input
+                    type="number"
+                    min={1}
+                    max={50}
+                    required
+                    value={codeCount}
+                    onChange={(event) => setCodeCount(Number(event.target.value) || 1)}
+                  />
+                </label>
+                <label className="field">
+                  Access length
+                  <select
+                    value={useCustomDuration ? 'custom' : String(codeDuration)}
+                    onChange={(event) => {
+                      if (event.target.value === 'custom') {
+                        setUseCustomDuration(true);
+                        setCodeDurationCustom(String(codeDuration));
+                      } else {
+                        setUseCustomDuration(false);
+                        setCodeDuration(Number(event.target.value));
+                      }
+                    }}
+                  >
+                    <option value="7">7 days</option>
+                    <option value="14">14 days</option>
+                    <option value="30">30 days</option>
+                    <option value="60">60 days</option>
+                    <option value="90">90 days</option>
+                    <option value="custom">Custom…</option>
+                  </select>
+                </label>
+                {useCustomDuration ? (
+                  <label className="field">
+                    Custom days (1–365)
+                    <input
+                      type="number"
+                      min={1}
+                      max={365}
+                      value={codeDurationCustom}
+                      onChange={(event) => setCodeDurationCustom(event.target.value)}
+                    />
+                  </label>
+                ) : null}
+                <label className="field">
+                  Label
+                  <input
+                    placeholder="e.g. Alice · closed beta"
+                    value={codeLabel}
+                    onChange={(event) => setCodeLabel(event.target.value)}
+                  />
+                </label>
+                <label className="field">
+                  Max redemptions each
+                  <input
+                    type="number"
+                    min={1}
+                    max={100}
+                    value={codeMaxRedemptions}
+                    onChange={(event) => setCodeMaxRedemptions(Number(event.target.value) || 1)}
+                  />
+                </label>
+                <button className="btn btn-primary" type="submit" disabled={pending}>
+                  {pending ? 'Minting' : 'Generate codes'}
+                  <span className="btn-chip" aria-hidden="true">
+                    →
+                  </span>
+                </button>
+              </form>
+
+              {freshPlaintexts.length ? (
+                <div className="admin-code-fresh">
+                  <p>
+                    <strong>Copy these now</strong> — plaintext is only shown once:
+                  </p>
+                  <ul>
+                    {freshPlaintexts.map((item) => (
+                      <li key={item}>
+                        <code>{item}</code>
+                        <button className="admin-text" type="button" onClick={() => copyText(item)}>
+                          Copy
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              ) : null}
+
+              <ul className="admin-list">
+                {inviteCodes.map((invite) => {
+                  const redemption = invite.redemptions?.[0];
+                  return (
+                    <li key={invite.id} className="admin-project">
+                      <div className="admin-project-copy">
+                        <strong>{invite.codePreview}</strong>
+                        <span>
+                          {invite.status} · {invite.durationDays}d · {invite.redeemedCount}/{invite.maxRedemptions} used
+                          {invite.revoked ? ' · revoked' : ''}
+                        </span>
+                        {invite.label ? <span className="admin-host">{invite.label}</span> : null}
+                        <p>Created {invite.createdAt ? new Date(invite.createdAt).toLocaleString() : '—'}</p>
+                        {redemption ? (
+                          <p>
+                            Redeemed by {redemption.email || redemption.uid}
+                            {redemption.uid ? ` · uid ${redemption.uid}` : ''}
+                            {redemption.entitlementExpiresAt
+                              ? ` · entitlement until ${new Date(redemption.entitlementExpiresAt).toLocaleString()}`
+                              : ''}
+                          </p>
+                        ) : (
+                          <p>Not redeemed yet</p>
+                        )}
+                      </div>
+                      <div className="admin-project-actions">
+                        <button
+                          className="admin-text"
+                          type="button"
+                          onClick={() => copyText(invite.codePreview)}
+                        >
+                          Copy
+                        </button>
+                        {!invite.revoked ? (
+                          <button className="admin-text admin-remove" type="button" onClick={() => revokeCode(invite.id)}>
+                            Revoke
+                          </button>
+                        ) : null}
+                      </div>
+                    </li>
+                  );
+                })}
               </ul>
             </>
           ) : null}
