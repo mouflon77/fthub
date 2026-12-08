@@ -7,7 +7,6 @@ import {
   type User,
 } from 'firebase/auth';
 import { doc, getDoc, setDoc } from 'firebase/firestore';
-import { Logo } from '@/components/ui/Logo';
 import { getSidekickAuth, getSidekickDb, SIDEKICK_FIREBASE_PROJECT_ID } from '@/lib/firebase/sidekick';
 import {
   buildSidekickUserDoc,
@@ -153,7 +152,7 @@ export function SidekickAuthClient({ extId, project, marketingOptIn: marketingRa
 
   const body =
     status === 'done'
-      ? `Signed in as ${signedEmail || 'your Google account'}. You can close this tab and return to the Sidekick extension.`
+      ? `Signed in as ${signedEmail || 'your Google account'}. Close this tab and return to the Sidekick extension. Your Side Panel and Settings should now show you as signed in.`
       : status === 'signing-in'
         ? 'Choose your Google account to continue.'
         : status === 'saving'
@@ -162,19 +161,40 @@ export function SidekickAuthClient({ extId, project, marketingOptIn: marketingRa
             ? 'Handing sign-in back to the Sidekick extension…'
             : status === 'error'
               ? error
-              : 'Continue with Google to connect Sidekick. Consent choices from the extension are applied automatically.';
+              : 'Sidekick opens this page so you can sign in with Google. Consent choices you already ticked in the extension are applied automatically.';
 
   return (
     <main className="sidekick-page">
       <div className="sidekick-shell">
         <a className="sidekick-brand" href="/">
-          <Logo className="sidekick-mark" title={site.name} />
+          <img className="sidekick-fth-mark" src="/brand-mark.png" alt="" width={22} height={22} draggable={false} />
           <span>{site.name}</span>
         </a>
 
-        <p className="sidekick-eyebrow">Sidekick</p>
-        <h1>{title}</h1>
+        <div className="sidekick-hero">
+          <img
+            className="sidekick-logo"
+            src="/sidekick-logo.png"
+            alt="Sidekick"
+            width={96}
+            height={96}
+            draggable={false}
+          />
+          <div>
+            <p className="sidekick-eyebrow">Chrome extension</p>
+            <h1>{title}</h1>
+          </div>
+        </div>
+
         <p className="sidekick-copy">{body}</p>
+
+        {status === 'ready' || status === 'error' || (!extId && status !== 'done') ? (
+          <ol className="sidekick-steps">
+            <li>In Sidekick, tick the consent boxes and choose Sign in with Google.</li>
+            <li>This page opens so you can pick your Google account.</li>
+            <li>When you see you are signed in, close the tab and return to Sidekick.</li>
+          </ol>
+        ) : null}
 
         {status !== 'done' ? (
           <button
@@ -200,8 +220,8 @@ export function SidekickAuthClient({ extId, project, marketingOptIn: marketingRa
         ) : null}
 
         <p className="sidekick-note">
-          Personal account details are stored in the Frontier Tech / OCB account project. Sidekick keeps only
-          non-PII hashes in its public database.
+          Personal account details stay in the Frontier Tech / OCB account project. Sidekick only syncs
+          non-PII hashes to its public database.
         </p>
       </div>
     </main>
