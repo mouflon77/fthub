@@ -1,0 +1,208 @@
+rules_version = '2';
+
+// =============================================================================
+// Shared project: gen-lang-client-0260773661
+//
+// Hosts:
+//   - OCB / CareerHub `users` (Admin SDK + Sidekick / Frontier Tech Hub owner writes)
+//   - UK TCG storefront collections namespaced with `tcg_`
+// =============================================================================
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return signedIn() && request.auth.uid == userId;
+    }
+
+    function verifiedEmail() {
+      return signedIn()
+        && request.auth.token.email_verified == true
+        && request.auth.token.email is string;
+    }
+
+    function sidekickUserWritableKeys() {
+      return [
+        'id',
+        'firebaseUid',
+        'email',
+        'firstName',
+        'lastName',
+        'over18',
+        'over18ConfirmedAt',
+        'gdpr_consent_contact',
+        'sidekickMarketingConsent',
+        'sidekickLastLoginAt',
+        'profileUpdatedAt',
+        'createdAt'
+      ];
+    }
+
+    function hasOnlySidekickUserKeys(data) {
+      return data.keys().hasOnly(sidekickUserWritableKeys());
+    }
+
+    function isIsoOrTimestamp(value) {
+      return (value is string && value.size() > 0 && value.size() <= 40) || value is timestamp;
+    }
+
+    function isValidSidekickUserCore(data) {
+      return data.email is string
+        && data.email == request.auth.token.email
+        && (!('id' in data) || data.id == request.auth.uid)
+        && (!('firebaseUid' in data) || data.firebaseUid == request.auth.uid)
+        && (!('firstName' in data) || (data.firstName is string && data.firstName.size() <= 100))
+        && (!('lastName' in data) || (data.lastName is string && data.lastName.size() <= 100))
+        && (!('over18' in data) || data.over18 is bool)
+        && (!('over18ConfirmedAt' in data) || isIsoOrTimestamp(data.over18ConfirmedAt))
+        && (!('gdpr_consent_contact' in data) || (data.gdpr_consent_contact is string && data.gdpr_consent_contact.size() <= 120))
+        && (!('sidekickMarketingConsent' in data) || data.sidekickMarketingConsent is bool)
+        && (!('sidekickLastLoginAt' in data) || isIsoOrTimestamp(data.sidekickLastLoginAt))
+        && (!('profileUpdatedAt' in data) || isIsoOrTimestamp(data.profileUpdatedAt))
+        && (!('createdAt' in data) || isIsoOrTimestamp(data.createdAt));
+    }
+
+    // ---- OCB / CareerHub users (Sidekick OAuth bridge on frontiertechhub.com) ----
+
+    match /users/{userId} {
+      allow get: if isOwner(userId);
+
+      // Fresh Sidekick-only profile create (CareerHub still uses Admin SDK for richer profiles).
+      allow create: if isOwner(userId)
+        && verifiedEmail()
+        && hasOnlySidekickUserKeys(request.resource.data)
+        && isValidSidekickUserCore(request.resource.data);
+
+      // Merge Sidekick identity + consent fields onto an existing account without
+      // letting the client rewrite arbitrary CareerHub profile data.
+      allow update: if isOwner(userId)
+        && verifiedEmail()
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(sidekickUserWritableKeys())
+        && isValidSidekickUserCore(request.resource.data);
+
+      allow list, delete: if false;
+    }
+
+    // ---- Helpers / validators for TCG storefront --------------------------------
+
+    function isBlankUserState(data) {
+      return data.keys().hasOnly(['loyaltyPointsPence', 'isAdmin', 'cart', 'updatedAt'])
+        && data.keys().hasAll(['loyaltyPointsPence', 'isAdmin', 'cart', 'updatedAt'])
+        && data.loyaltyPointsPence == 0
+        && data.isAdmin == false
+        && data.cart is list
+        && data.cart.size() == 0
+        && data.updatedAt == request.time;
+    }
+
+    function isValidCustomer(data) {
+      return data.keys().hasAll([
+          'email', 'newsletterOptIn', 'consentSource', 'consentVersion',
+          'consentAt', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'email', 'displayName', 'newsletterOptIn', 'consentSource', 'consentVersion',
+          'consentAt', 'createdAt', 'updatedAt'
+        ])
+        && data.email is string
+        && data.email.size() <= 254
+        && data.email == request.auth.token.email
+        && (!('displayName' in data) || (data.displayName is string && data.displayName.size() <= 100))
+        && data.newsletterOptIn is bool
+        && data.consentSource in ['account', 'checkout']
+        && data.consentVersion is string
+        && data.consentVersion.size() > 0
+        && data.consentVersion.size() <= 20
+        && data.consentAt is timestamp
+        && data.createdAt is timestamp
+        && data.updatedAt == request.time;
+    }
+
+    // ---- Public catalogue ---------------------------------------------------
+
+    match /tcg_products/{productId} {
+      allow read: if true;
+      allow write: if false;
+    }
+
+    match /tcg_sleeveComparisons/{sleeveId} {
+      allow read: if true;
+      allow write: if false;
+    }
+
+    // ---- Per-user commerce state -------------------------------------------
+
+    match /tcg_userStates/{userId} {
+      allow get, list: if isOwner(userId);
+      allow create: if isOwner(userId) && isBlankUserState(request.resource.data);
+      allow update: if isOwner(userId)
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['cart', 'updatedAt'])
+        && request.resource.data.cart is list
+        && request.resource.data.cart.size() <= 50
+        && request.resource.data.updatedAt == request.time;
+      allow delete: if false;
+    }
+
+    // ---- Personal profile + GDPR marketing consent --------------------------
+
+    match /tcg_customers/{userId} {
+      allow get, list: if isOwner(userId);
+
+      allow create: if isOwner(userId)
+        && verifiedEmail()
+        && isValidCustomer(request.resource.data)
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.consentAt == request.time;
+
+      allow update: if isOwner(userId)
+        && verifiedEmail()
+        && isValidCustomer(request.resource.data)
+        && request.resource.data.createdAt == resource.data.createdAt
+        && (
+          (request.resource.data.newsletterOptIn != resource.data.newsletterOptIn
+            && request.resource.data.consentAt == request.time
+            && request.resource.data.consentSource == 'account')
+          || (request.resource.data.newsletterOptIn == resource.data.newsletterOptIn
+            && request.resource.data.consentAt == resource.data.consentAt
+            && request.resource.data.consentSource == resource.data.consentSource
+            && request.resource.data.consentVersion == resource.data.consentVersion)
+        );
+
+      allow delete: if isOwner(userId);
+    }
+
+    // ---- Orders -------------------------------------------------------------
+
+    match /tcg_orders/{orderId} {
+      allow get, list: if signedIn() && resource.data.externalUserId == request.auth.uid;
+      allow create, update, delete: if false;
+    }
+
+    // ---- Restock alerts -----------------------------------------------------
+
+    match /tcg_restockAlerts/{alertId} {
+      allow get, list: if signedIn() && resource.data.externalUserId == request.auth.uid;
+      allow delete: if signedIn() && resource.data.externalUserId == request.auth.uid;
+      allow create, update: if false;
+    }
+
+    // ---- Server-only collections --------------------------------------------
+
+    match /tcg_subscribers/{hash} {
+      allow read, write: if false;
+    }
+
+    match /tcg_stripeSessions/{sessionId} {
+      allow read, write: if false;
+    }
+
+    // ---- Default deny -------------------------------------------------------
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
